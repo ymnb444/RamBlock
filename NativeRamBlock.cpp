@@ -336,12 +336,13 @@ public:
   IOReturn reportEjectability(bool *value) override { *value = false; return kIOReturnSuccess; }
   IOReturn reportMaxValidBlock(UInt64 *value) override { *value = capacity - 1; return kIOReturnSuccess; }
   IOReturn reportMediaState(bool *present, bool *changed) override {
+    { static volatile uint64_t n3 = 0; const uint64_t c3 = __atomic_fetch_add(&n3, 1, __ATOMIC_RELAXED); if (c3 < 4 || (c3 % 64) == 0) IOLog("NativeRamBlock: reportMediaState c=%llu online=%d\n", (unsigned long long)c3, (int)online); }
     *present = online; if (changed) *changed = false; return kIOReturnSuccess;
   }
   IOReturn reportRemovability(bool *value) override { *value = false; return kIOReturnSuccess; }
   IOReturn reportWriteProtection(bool *value) override { *value = false; return kIOReturnSuccess; }
   IOReturn doSynchronizeCache() override {
-    if (!online) return kIOReturnNotReady;
+    if (!online) { static volatile int s1 = 0; if (__atomic_exchange_n(&s1, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doSynchronizeCache NotReady online=0\n"); return kIOReturnNotReady; }
     // Write through: every changed page is on the medium, with its bitmap bit, before its write completed (PersistOverlay.h).
     if (!writeBack) return kIOReturnSuccess;
     // Write back: the pages written so far, then their bitmap blocks. Barrier and full requests are both served as a full flush.
@@ -441,10 +442,11 @@ bool NativeRamBlock::start(IOService *provider)
 IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 count,
     IOStorageAttributes *attributes, IOStorageCompletion *completion)
 {
+  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 8 || (c % 100) == 0) IOLog("NativeRamBlock: doAsyncRW enter c=%llu this=%p blk=%llu cnt=%llu dir=%d buf=%p compl=%p gate=%d online=%d direct=%d isBig=%d\n", (unsigned long long)c, this, (unsigned long long)block, (unsigned long long)count, buffer ? (int)buffer->getDirection() : -1, buffer, completion, gate != nullptr, (int)online, (int)direct, (int)isBig);
+    if (c == 0) { OSIterator *it = getChildIterator(gIOServicePlane); if (it) { OSObject *o; while ((o = it->getNextObject())) { IOService *sv = OSDynamicCast(IOService, o); if (sv) IOLog("NativeRamBlock: child class=%s name=%s ptr=%p provider=%p\n", sv->getMetaClass()->getClassName(), sv->getName(), sv, sv->getProvider()); } it->release(); } IOLog("NativeRamBlock: this=%p myProvider=%s\n", this, getProvider() ? getProvider()->getMetaClass()->getClassName() : "null"); } }
   if (!buffer || !completion || !completion->action || !count || block >= capacity ||
       count > capacity - block || buffer->getLength() < count * 512 ||
-      (buffer->getDirection() != kIODirectionIn && buffer->getDirection() != kIODirectionOut)) return kIOReturnBadArgument;
-  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 6 || (c % 500) == 0) IOLog("NativeRamBlock: doAsyncRW enter this=%p blk=%llu cnt=%llu dir=%d gate=%d online=%d direct=%d isBig=%d\n", this, (unsigned long long)block, (unsigned long long)count, (int)buffer->getDirection(), gate != nullptr, (int)online, (int)direct, (int)isBig); }
+      (buffer->getDirection() != kIODirectionIn && buffer->getDirection() != kIODirectionOut)) { static volatile int b1 = 0; if (__atomic_exchange_n(&b1,1,__ATOMIC_RELAXED)==0) IOLog("NativeRamBlock: doAsyncRW BadArgument buf=%p compl=%p count=%llu blk=%llu\n", buffer, completion, (unsigned long long)count, (unsigned long long)block); return kIOReturnBadArgument; }
   if (!gate) { static volatile int g1 = 0; if (__atomic_exchange_n(&g1, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doAsyncRW gate-null NotReady\n"); return kIOReturnNotReady; }
   const uint64_t bytes = count * 512;
   const uint64_t entered = mach_absolute_time();
