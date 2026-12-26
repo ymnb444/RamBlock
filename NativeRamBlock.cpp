@@ -444,6 +444,7 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
   if (!buffer || !completion || !completion->action || !count || block >= capacity ||
       count > capacity - block || buffer->getLength() < count * 512 ||
       (buffer->getDirection() != kIODirectionIn && buffer->getDirection() != kIODirectionOut)) return kIOReturnBadArgument;
+  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 6 || (c % 500) == 0) IOLog("NativeRamBlock: doAsyncRW enter this=%p blk=%llu cnt=%llu dir=%d gate=%d online=%d direct=%d isBig=%d\n", this, (unsigned long long)block, (unsigned long long)count, (int)buffer->getDirection(), gate != nullptr, (int)online, (int)direct, (int)isBig); }
   if (!gate) { static volatile int g1 = 0; if (__atomic_exchange_n(&g1, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doAsyncRW gate-null NotReady\n"); return kIOReturnNotReady; }
   const uint64_t bytes = count * 512;
   const uint64_t entered = mach_absolute_time();
