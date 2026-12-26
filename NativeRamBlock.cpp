@@ -218,6 +218,7 @@ public:
     if (storeAttached) { IOLockUnlock(gate); return; }
     storeAttached = true;
     unsigned mode = &native_ufs_store_mode ? native_ufs_store_mode() : 0;
+    IOLog("NativeRamBlock: attachStore mode=%u isBig=%d sparse=%d\n", mode, (int)isBig, (int)(sparse.pages != nullptr));
     if (mode && (sparse.pages || isBig) && &native_ufs_store_open && &native_ufs_store_read && &native_ufs_store_write &&
         &native_ufs_store_sync && &native_ufs_store_gpt_check) {
       uint64_t pages = (isBig ? big.bytes : sparse.bytes) / 4096, first = 0;
@@ -236,6 +237,7 @@ public:
         persist::Open result = overlayBits && stage ? overlay.open(ops, pages, seedHash, mode == 1, overlayBits, discardRequested())
                                                           : persist::Open::Failed;
         native_data_persist_header = static_cast<uint32_t>(overlay.header);
+        IOLog("NativeRamBlock: overlay open result=%d header=%u reset=%d\n", (int)result, (unsigned)overlay.header, (int)discardRequested());
         if (result == persist::Open::Failed) {
           native_data_persist_state = 4;
           overlay.active = false;
@@ -307,6 +309,7 @@ public:
         }
         native_data_persist_present = overlay.present;
         native_data_persist_gpt_after = native_ufs_store_gpt_check();
+        IOLog("NativeRamBlock: attach done state=%u direct=%d writeBack=%d\n", native_data_persist_state, (int)direct, (int)writeBack);
       }
     }
     IOLockUnlock(gate);
@@ -501,6 +504,7 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
       completion->action(completion->target,completion->parameter,early,done);
       return kIOReturnSuccess;
     }
+    { static volatile int wlog = 0; if (__atomic_exchange_n(&wlog, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: write refused: isBig=%d direct=%d state=%u header=%u\n", (int)isBig, (int)direct, native_data_persist_state, native_data_persist_header); }
     IOLockUnlock(gate);return kIOReturnNotReady;
   }
   if(sparse.pages||isBig){
@@ -580,6 +584,7 @@ IOReturn NativeRamBlock::directReadWrite(IOMemoryDescriptor *buffer, uint64_t of
   *actual = isBig ? directDiskIO(big, overlay, store, buf, kStagePages, write, offset, bytes, bops, &storeError, commit)
                   : directDiskIO(sparse, overlay, store, buf, kStagePages, write, offset, bytes, bops, &storeError, commit);
   if (storeError) {
+    IOLog("NativeRamBlock: direct storeError write=%d bytes=%llu actual=%llu\n", (int)write, (unsigned long long)bytes, (unsigned long long)*actual);
     if (write) __atomic_store_n(&directFailed, true, __ATOMIC_RELEASE);
     native_data_persist_state = 5;
     __atomic_fetch_add(&native_data_persist_errors, 1, __ATOMIC_RELAXED);
