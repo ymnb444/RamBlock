@@ -444,18 +444,19 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
   if (!buffer || !completion || !completion->action || !count || block >= capacity ||
       count > capacity - block || buffer->getLength() < count * 512 ||
       (buffer->getDirection() != kIODirectionIn && buffer->getDirection() != kIODirectionOut)) return kIOReturnBadArgument;
-  if (!gate) return kIOReturnNotReady;
+  if (!gate) { static volatile int g1 = 0; if (__atomic_exchange_n(&g1, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doAsyncRW gate-null NotReady\n"); return kIOReturnNotReady; }
   const uint64_t bytes = count * 512;
   const uint64_t entered = mach_absolute_time();
   IOLockLock(gate);
   const uint64_t gated = mach_absolute_time();
-  if (!online) { IOLockUnlock(gate); return kIOReturnNotReady; }
+  if (!online) { static volatile int g2 = 0; if (__atomic_exchange_n(&g2, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doAsyncRW offline NotReady state=%u\n", native_data_persist_state); IOLockUnlock(gate); return kIOReturnNotReady; }
   if (direct) {
     ++inflight;
     IOLockUnlock(gate);
     uint64_t done = 0, waited = gated - entered;
     const bool out = buffer->getDirection() == kIODirectionOut;
     IOReturn result = directReadWrite(buffer, block * 512, bytes, &done, &waited);
+    if (result != kIOReturnSuccess) { static volatile int g3 = 0; if (__atomic_fetch_add(&g3, 1, __ATOMIC_RELAXED) < 8) IOLog("NativeRamBlock: directRW fail result=%x write=%d block=%llu count=%llu done=%llu\n", (unsigned)result, (int)out, (unsigned long long)block, (unsigned long long)count, (unsigned long long)done); }
     if (writeBack && out && attributes && (attributes->options & kIOStorageOptionForceUnitAccess)) {
       __atomic_fetch_add(&native_data_fua_requests, 1, __ATOMIC_RELAXED);
       // FUA completion includes both the Data pages and their overlay bitmap.
