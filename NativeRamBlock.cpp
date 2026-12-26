@@ -460,18 +460,18 @@ bool NativeRamBlock::start(IOService *provider)
 IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 count,
     IOStorageAttributes *attributes, IOStorageCompletion *completion)
 {
-  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 8 || (c % 100) == 0) IOLog("NativeRamBlock: doAsyncRW enter c=%llu this=%p blk=%llu cnt=%llu dir=%d buf=%p compl=%p gate=%d online=%d direct=%d isBig=%d\n", (unsigned long long)c, this, (unsigned long long)block, (unsigned long long)count, buffer ? (int)buffer->getDirection() : -1, buffer, completion, gate != nullptr, (int)online, (int)direct, (int)isBig);
+  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 4000) IOLog("NativeRamBlock: doAsyncRW enter c=%llu this=%p blk=%llu cnt=%llu dir=%d buf=%p compl=%p gate=%d online=%d direct=%d isBig=%d\n", (unsigned long long)c, this, (unsigned long long)block, (unsigned long long)count, buffer ? (int)buffer->getDirection() : -1, buffer, completion, gate != nullptr, (int)online, (int)direct, (int)isBig);
     if (c == 0) { OSIterator *it = getChildIterator(gIOServicePlane); if (it) { OSObject *o; while ((o = it->getNextObject())) { IOService *sv = OSDynamicCast(IOService, o); if (sv) IOLog("NativeRamBlock: child class=%s name=%s ptr=%p provider=%p\n", sv->getMetaClass()->getClassName(), sv->getName(), sv, sv->getProvider()); } it->release(); } IOLog("NativeRamBlock: this=%p myProvider=%s\n", this, getProvider() ? getProvider()->getMetaClass()->getClassName() : "null"); } }
   if (!buffer || !completion || !completion->action || !count || block >= capacity ||
       count > capacity - block || buffer->getLength() < count * 512 ||
-      (buffer->getDirection() != kIODirectionIn && buffer->getDirection() != kIODirectionOut)) { __atomic_fetch_add(&hb_bad, 1, __ATOMIC_RELAXED); static volatile int b1 = 0; if (__atomic_exchange_n(&b1,1,__ATOMIC_RELAXED)==0) IOLog("NativeRamBlock: doAsyncRW BadArgument buf=%p compl=%p count=%llu blk=%llu\n", buffer, completion, (unsigned long long)count, (unsigned long long)block); return kIOReturnBadArgument; }
+      (buffer->getDirection() != kIODirectionIn && buffer->getDirection() != kIODirectionOut)) { __atomic_fetch_add(&hb_bad, 1, __ATOMIC_RELAXED); IOLog("NativeRamBlock: doAsyncRW BadArgument buf=%p compl=%p count=%llu blk=%llu cap=%llu len=%llu\n", buffer, completion, (unsigned long long)count, (unsigned long long)block, (unsigned long long)capacity, buffer ? (unsigned long long)buffer->getLength() : 0ull); return kIOReturnBadArgument; }
   __atomic_fetch_add(&hb_ent, 1, __ATOMIC_RELAXED);
-  if (!gate) { __atomic_fetch_add(&hb_gn, 1, __ATOMIC_RELAXED); static volatile int g1 = 0; if (__atomic_exchange_n(&g1, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doAsyncRW gate-null NotReady\n"); return kIOReturnNotReady; }
+  if (!gate) { __atomic_fetch_add(&hb_gn, 1, __ATOMIC_RELAXED); IOLog("NativeRamBlock: doAsyncRW gate-null NotReady\n"); return kIOReturnNotReady; }
   const uint64_t bytes = count * 512;
   const uint64_t entered = mach_absolute_time();
   IOLockLock(gate);
   const uint64_t gated = mach_absolute_time();
-  if (!online) { __atomic_fetch_add(&hb_off, 1, __ATOMIC_RELAXED); static volatile int g2 = 0; if (__atomic_exchange_n(&g2, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: doAsyncRW offline NotReady state=%u\n", native_data_persist_state); IOLockUnlock(gate); return kIOReturnNotReady; }
+  if (!online) { __atomic_fetch_add(&hb_off, 1, __ATOMIC_RELAXED); IOLog("NativeRamBlock: doAsyncRW offline NotReady state=%u ent=%llu\n", native_data_persist_state, (unsigned long long)hb_ent); IOLockUnlock(gate); return kIOReturnNotReady; }
   if (direct) {
     __atomic_fetch_add(&hb_dir, 1, __ATOMIC_RELAXED);
     ++inflight;
@@ -528,8 +528,7 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
       completion->action(completion->target,completion->parameter,early,done);
       return kIOReturnSuccess;
     }
-    { __atomic_fetch_add(&hb_wl, 1, __ATOMIC_RELAXED); static volatile int wlog = 0; if (__atomic_exchange_n(&wlog, 1, __ATOMIC_RELAXED) == 0) IOLog("NativeRamBlock: write refused: isBig=%d direct=%d state=%u header=%u\n", (int)isBig, (int)direct, native_data_persist_state, native_data_persist_header); }
-    IOLockUnlock(gate);return kIOReturnNotReady;
+    { __atomic_fetch_add(&hb_wl, 1, __ATOMIC_RELAXED); IOLog("NativeRamBlock: write refused: isBig=%d direct=%d state=%u header=%u ent=%llu\n", (int)isBig, (int)direct, native_data_persist_state, native_data_persist_header, (unsigned long long)hb_ent); } IOLockUnlock(gate);return kIOReturnNotReady;
   }
   if(sparse.pages||isBig){
     struct Operations {
@@ -627,6 +626,7 @@ IOReturn NativeRamBlock::directReadWrite(IOMemoryDescriptor *buffer, uint64_t of
 
 void NativeRamBlock::stop(IOService *provider)
 {
+  IOLog("NativeRamBlock: STOP called online=%d inflight=%d\n", (int)online, (int)inflight);
   if (flushCall) thread_call_cancel_wait(flushCall);
   // No new request starts; the direct requests still running finish first. Then what is still unflushed reaches the medium.
   if (gate) {
