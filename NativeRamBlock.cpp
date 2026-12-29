@@ -161,7 +161,7 @@ class NativeRamBlock : public IOBlockStorageDevice {
           (unsigned long long)native_data_io_reads, (unsigned long long)native_data_io_writes, (unsigned long long)native_ram_block_failures,
           (int)disk->online, (int)disk->direct, disk->gate != nullptr);
     uint64_t deadline = 0;
-    clock_interval_to_deadline(3, kSecondScale, &deadline);
+    clock_interval_to_deadline(30, kSecondScale, &deadline);
     thread_call_enter_delayed(disk->hbCall, deadline);
   }
   // bitLock held: start the idle timer once there is a write since the last flush and the timer is not already running.
@@ -460,7 +460,7 @@ bool NativeRamBlock::start(IOService *provider)
 IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 count,
     IOStorageAttributes *attributes, IOStorageCompletion *completion)
 {
-  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 8 || (c % 100) == 0 || c >= 1100) IOLog("NativeRamBlock: doAsyncRW enter c=%llu this=%p blk=%llu cnt=%llu dir=%d buf=%p compl=%p gate=%d online=%d direct=%d isBig=%d\n", (unsigned long long)c, this, (unsigned long long)block, (unsigned long long)count, buffer ? (int)buffer->getDirection() : -1, buffer, completion, gate != nullptr, (int)online, (int)direct, (int)isBig);
+  { static volatile uint64_t n = 0; const uint64_t c = __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); if (c < 8 || (c % 4096) == 0) IOLog("NativeRamBlock: doAsyncRW enter c=%llu this=%p blk=%llu cnt=%llu dir=%d buf=%p compl=%p gate=%d online=%d direct=%d isBig=%d\n", (unsigned long long)c, this, (unsigned long long)block, (unsigned long long)count, buffer ? (int)buffer->getDirection() : -1, buffer, completion, gate != nullptr, (int)online, (int)direct, (int)isBig);
     if (c == 0) { OSIterator *it = getChildIterator(gIOServicePlane); if (it) { OSObject *o; while ((o = it->getNextObject())) { IOService *sv = OSDynamicCast(IOService, o); if (sv) IOLog("NativeRamBlock: child class=%s name=%s ptr=%p provider=%p\n", sv->getMetaClass()->getClassName(), sv->getName(), sv, sv->getProvider()); } it->release(); } IOLog("NativeRamBlock: this=%p myProvider=%s\n", this, getProvider() ? getProvider()->getMetaClass()->getClassName() : "null"); } }
   if (!buffer || !completion || !completion->action || !count || block >= capacity ||
       count > capacity - block || buffer->getLength() < count * 512 ||
